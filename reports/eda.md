@@ -46,7 +46,10 @@ Imbalanced sedang, tipikal credit scoring. `TARGET=1` = peminjam kesulitan bayar
 
 **application_train** (122 kolom):
 - 67 kolom punya missing, **41 kolom >50% missing**.
-- 20 kolom terbesar adalah blok properti/geografi (`*_AVG/_MODE/_MEDI`, `YEARS_BUILD_*`, `FLOORSMIN_*`, `COMMONAREA_*`, `LANDAREA_*`) di kisaran 59–70%, plus `OWN_CAR_AGE` 66%. Detail di `figures/eda_missing_application.png`.
+- 20 kolom terbesar adalah blok properti/geografi (`*_AVG/_MODE/_MEDI`, `YEARS_BUILD_*`, `FLOORSMIN_*`, `COMMONAREA_*`, `LANDAREA_*`) di kisaran 59–70%, plus `OWN_CAR_AGE` 66%.
+
+![](figures/eda_missing_application.png)
+
 
 | Kolom | % missing |
 |---|---|
@@ -72,6 +75,9 @@ Imbalanced sedang, tipikal credit scoring. `TARGET=1` = peminjam kesulitan bayar
 ## 4. Nilai aneh
 
 ### 4a. `DAYS_EMPLOYED == 365243`
+
+![](figures/eda_days_employed.png)
+
 - Count **55.374 (18,01%)** dari train.
 - Bad rate 365243 = **5,40%** vs lainnya **8,66%**.
 - `NAME_INCOME_TYPE` mereka: **Pensioner 55.352**, Unemployed 22.
@@ -108,7 +114,9 @@ Perlu diubah jadi NaN + flag (aturan AGENTS.md #4). `DAYS_FIRST_DRAWING` mayorit
 
 ## 5. Bad rate per kelompok (n, n_bad, bad_rate)
 
-### 5a. AMT_INCOME_TOTAL (desil) — `figures/eda_bad_rate_income.png`
+### 5a. AMT_INCOME_TOTAL (desil)
+
+![](figures/eda_bad_rate_income.png)
 | bin | n | n_bad | bad_rate |
 |---|---|---|---|
 | 25.650–81.000 | 33.391 | 2.735 | 8,19% |
@@ -124,7 +132,9 @@ Perlu diubah jadi NaN + flag (aturan AGENTS.md #4). `DAYS_FIRST_DRAWING` mayorit
 
 Pola lemah: pendapatan sangat tinggi → bad rate sedikit lebih rendah.
 
-### 5b. OCCUPATION_TYPE (missing jadi grup sendiri) — `figures/eda_bad_rate_occupation.png`
+### 5b. OCCUPATION_TYPE (missing jadi grup sendiri)
+
+![](figures/eda_bad_rate_occupation.png)
 | OCCUPATION_TYPE | n | n_bad | bad_rate |
 |---|---|---|---|
 | Low-skill Laborers | 2.093 | 359 | 17,15% |
@@ -140,7 +150,9 @@ Pola lemah: pendapatan sangat tinggi → bad rate sedikit lebih rendah.
 
 Missing occupation (31% data) adalah grup valid, bukan sekadar kosong.
 
-### 5c. NAME_EDUCATION_TYPE — `figures/eda_bad_rate_education.png`
+### 5c. NAME_EDUCATION_TYPE
+
+![](figures/eda_bad_rate_education.png)
 | NAME_EDUCATION_TYPE | n | n_bad | bad_rate |
 |---|---|---|---|
 | Lower secondary | 3.816 | 417 | 10,93% |
@@ -151,7 +163,9 @@ Missing occupation (31% data) adalah grup valid, bukan sekadar kosong.
 
 Monoton turun — sinyal kuat.
 
-### 5d. Umur dari DAYS_BIRTH — kolom SENSITIF (aturan #6) — `figures/eda_bad_rate_age.png`
+### 5d. Umur dari DAYS_BIRTH — kolom SENSITIF (aturan #6)
+
+![](figures/eda_bad_rate_age.png)
 | umur | n | n_bad | bad_rate |
 |---|---|---|---|
 | 20–25 | 12.233 | 1.504 | 12,29% |
@@ -167,7 +181,9 @@ Monoton turun — sinyal kuat.
 
 Monoton turun tajam. Usia muda = risiko tinggi.
 
-### 5e. EXT_SOURCE_1/2/3 (desil + missing) — asal-usul tidak dijelaskan (aturan #7) — `figures/eda_bad_rate_ext_source.png`
+### 5e. EXT_SOURCE_1/2/3 (desil + missing) — asal-usul tidak dijelaskan (aturan #7)
+
+![](figures/eda_bad_rate_ext_source.png)
 
 | desil | EXT_SOURCE_1 | EXT_SOURCE_2 | EXT_SOURCE_3 |
 |---|---|---|---|
@@ -182,7 +198,9 @@ Monoton turun tajam. Usia muda = risiko tinggi.
 
 ---
 
-## 6. Bad rate dengan vs tanpa catatan bureau — `figures/eda_bad_rate_bureau.png`
+## 6. Bad rate dengan vs tanpa catatan bureau
+
+![](figures/eda_bad_rate_bureau.png)
 
 | has bureau | n | n_bad | bad_rate |
 |---|---|---|---|
@@ -208,7 +226,9 @@ Per jumlah catatan bureau:
 
 ## 7. Beda distribusi train vs test
 
-### Numerik (mean/median, PSI 10 bin dari train) — `figures/eda_psi_numeric.png`
+### Numerik (mean/median, PSI 10 bin dari train)
+
+![](figures/eda_psi_numeric.png)
 
 | kolom | mean train | mean test | median train | median test | miss train | miss test | PSI |
 |---|---|---|---|---|---|---|---|
