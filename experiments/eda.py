@@ -81,22 +81,60 @@ def quantile_bins(s: pd.Series, n: int = 10) -> tuple[np.ndarray, list[str]]:
     return edges, labels
 
 
-def compute_psi(train: pd.Series, test: pd.Series, n: int = 10) -> float:
-    """PSI on n quantile bins defined on train (dropna)."""
-    tr = train.dropna().astype(float)
-    te = test.dropna().astype(float)
-    edges = np.unique(np.percentile(tr, np.linspace(0, 100, n + 1)))
+EPS = 1e-4
+
+
+def psi_from_counts(p_train: np.ndarray, p_test: np.ndarray, eps: float = EPS) -> float:
+    """PSI dari dua distribusi probabilitas. Bin kosong diberi epsilon (default 1e-4)."""
+    p_train = np.where(p_train <= 0, eps, p_train)
+    p_test = np.where(p_test <= 0, eps, p_test)
+    return float(np.sum((p_test - p_train) * np.log(p_test / p_train)))
+
+
+def compute_psi_numeric(train: pd.Series, test: pd.Series, n: int = 10, eps: float = EPS) -> float:
+    """PSI numerik: n quantile bin dari train + 1 bin 'missing' (bukan di-drop)."""
+    tr = train.astype(float)
+    te = test.astype(float)
+    tr_nm = tr[~tr.isna()]
+    edges = np.unique(np.percentile(tr_nm, np.linspace(0, 100, n + 1)))
     if len(edges) < 2:
         return float("nan")
-    tr_c = np.clip(tr, edges[0], edges[-1])
-    te_c = np.clip(te, edges[0], edges[-1])
-    tr_counts = np.histogram(tr_c, bins=edges)[0]
-    te_counts = np.histogram(te_c, bins=edges)[0]
-    tr_p = tr_counts / tr_counts.sum()
-    te_p = te_counts / te_counts.sum()
-    tr_p = np.where(tr_p == 0, 1e-6, tr_p)
-    te_p = np.where(te_p == 0, 1e-6, te_p)
-    return float(np.sum((te_p - tr_p) * np.log(te_p / tr_p)))
+    tr_c = np.clip(tr_nm, edges[0], edges[-1])
+    te_nm = te[~te.isna()]
+    te_c = np.clip(te_nm, edges[0], edges[-1])
+    tr_counts = np.append(np.histogram(tr_c, bins=edges)[0], int(tr.isna().sum()))
+    te_counts = np.append(np.histogram(te_c, bins=edges)[0], int(te.isna().sum()))
+    return psi_from_counts(tr_counts / tr_counts.sum(), te_counts / te_counts.sum(), eps)
+
+
+def compute_psi_categorical(
+    train: pd.Series, test: pd.Series, eps: float = EPS, rare_thresh: float = 0.01
+) -> tuple[float, list[str]]:
+    """PSI kategorik: tiap level + 1 bin 'missing'. Level langka (<1% di train) digabung ke 'OTHER'."""
+    def keymap(lv) -> str:
+        return "__missing__" if pd.isna(lv) else str(lv)
+
+    tr_d: dict[str, float] = {}
+    te_d: dict[str, float] = {}
+    for lv, v in train.value_counts(dropna=False).items():
+        tr_d[keymap(lv)] = tr_d.get(keymap(lv), 0) + v
+    for lv, v in test.value_counts(dropna=False).items():
+        te_d[keymap(lv)] = te_d.get(keymap(lv), 0) + v
+
+    tr_total = sum(tr_d.values())
+    te_total = sum(te_d.values())
+    rare = [k for k in tr_d if k != "__missing__" and tr_d[k] / tr_total < rare_thresh]
+    if rare:
+        other_tr = sum(tr_d.pop(k, 0) for k in rare)
+        other_te = sum(te_d.pop(k, 0) for k in rare)
+        tr_d["__OTHER__"] = other_tr
+        te_d["__OTHER__"] = te_d.get("__OTHER__", 0) + other_te
+
+    keys = sorted(set(tr_d) | set(te_d))
+    p_tr = np.array([tr_d.get(k, 0) / tr_total for k in keys])
+    p_te = np.array([te_d.get(k, 0) / te_total for k in keys])
+    labels = [("missing" if k == "__missing__" else ("OTHER" if k == "__OTHER__" else k)) for k in keys]
+    return psi_from_counts(p_tr, p_te, eps), labels
 
 
 def savefig(fig, name: str) -> None:
@@ -314,6 +352,15 @@ print(bad_rate_table(tr, "income_dec").to_string(index=False))
 sub("5b. OCCUPATION_TYPE (missing as own group)")
 print(bad_rate_table(tr, "OCCUPATION_TYPE").sort_values("bad_rate", ascending=False).to_string(index=False))
 
+sub("5b2. OCCUPATION_TYPE missing: pensiunan vs bukan pensiunan")
+occ_missing = tr[tr["OCCUPATION_TYPE"].isna()].copy()
+occ_missing["grp"] = np.where(
+    occ_missing["NAME_INCOME_TYPE"] == "Pensioner",
+    "missing - Pensioner",
+    "missing - bukan pensiunan",
+)
+print(bad_rate_table(occ_missing, "grp").to_string(index=False))
+
 sub("5c. NAME_EDUCATION_TYPE")
 print(bad_rate_table(tr, "NAME_EDUCATION_TYPE").sort_values("bad_rate", ascending=False).to_string(index=False))
 
@@ -327,6 +374,7 @@ print(age_tbl.to_string(index=False))
 print(f"  (age range: {tr['age'].min():.0f} - {tr['age'].max():.0f})")
 
 sub("5e. EXT_SOURCE_1/2/3 (deciles + missing) - origin unexplained (rule 7)")
+ext_edge_info: dict[str, str] = {}
 for c in ["EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]:
     edges, _ = quantile_bins(tr[c], 10)
     dlabels = [f"D{i+1}" for i in range(len(edges) - 1)]
@@ -338,6 +386,10 @@ for c in ["EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]:
     t = t.sort_values("bin")
     print(f"\n  {c}:")
     print(t.to_string(index=False))
+    edges_str = "[" + ", ".join(f"{e:.3f}" for e in edges) + "]"
+    ext_edge_info[c] = edges_str
+    print(f"    decile edges (3 dec): {edges_str}")
+    print(f"    mean={tr[c].mean():.3f}  median={tr[c].median():.3f}  min={tr[c].min():.3f}  max={tr[c].max():.3f}")
 
 # =========================================================================== #
 # 6. BUREAU RECORD PRESENCE
@@ -356,31 +408,90 @@ tr["bureau_bin"] = pd.cut(tr["n_bureau"], bins=bins, labels=blabels, right=True)
 sub("By number of bureau records (bins)")
 print(bad_rate_table(tr, "bureau_bin").to_string(index=False))
 
+sub("6b. Bureau vs no bureau per age bin (n, n_bad, bad_rate)")
+bt = (
+    tr.groupby(["age_bin", "has_bureau"], observed=False)["TARGET"]
+    .agg(n="size", n_bad="sum")
+    .reset_index()
+)
+bt["bad_rate"] = bt["n_bad"] / bt["n"]
+piv = bt.pivot(index="age_bin", columns="has_bureau", values=["n", "n_bad", "bad_rate"])
+piv.columns = ["_".join(map(str, c)).replace("False", "tidak").replace("True", "punya") for c in piv.columns]
+piv = piv.reindex(sorted(piv.index, key=lambda x: (pd.isna(x), x)))
+piv["diff_pp"] = (piv["bad_rate_tidak"] - piv["bad_rate_punya"]) * 100
+print(piv.to_string(float_format=lambda x: f"{x:,.4f}"))
+print("  (diff_pp = bad_rate tidak-punya - bad_rate punya, dalam percentage point)")
+
 # =========================================================================== #
 # 7. TRAIN vs TEST
 # =========================================================================== #
 section("7. TRAIN vs TEST DISTRIBUTION")
+
+# DAYS_EMPLOYED: 365243 -> NaN sebelum statistik & PSI
+tr["DAYS_EMPLOYED_CLEAN"] = tr["DAYS_EMPLOYED"].replace(365243, np.nan)
+te["DAYS_EMPLOYED_CLEAN"] = te["DAYS_EMPLOYED"].replace(365243, np.nan)
+de365_tr = (tr["DAYS_EMPLOYED"] == 365243).mean() * 100
+de365_te = (te["DAYS_EMPLOYED"] == 365243).mean() * 100
+print(f"\nDAYS_EMPLOYED == 365243 share: train={de365_tr:.2f}%  test={de365_te:.2f}%")
+print("  (untuk mean/median/PSI, DAYS_EMPLOYED dihitung dengan 365243 diganti NaN)")
+
 num_cols = ["AMT_CREDIT", "AMT_INCOME_TOTAL", "AMT_ANNUITY", "DAYS_BIRTH",
-            "DAYS_EMPLOYED", "EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]
-print("\nNumeric: mean / median (train vs test), PSI")
+            "DAYS_EMPLOYED_CLEAN", "EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]
+num_display = {
+    "DAYS_EMPLOYED_CLEAN": "DAYS_EMPLOYED (365243->NaN)",
+}
+
+
+def fmt_num(c: str, v: float) -> str:
+    if c.startswith("EXT_SOURCE"):
+        return f"{v:.3f}"
+    return f"{v:,.0f}"
+
+
+print("\nNumeric: mean / median (train vs test) + PSI (10 quantile bins + missing bin)")
 psi_rows = []
 for c in num_cols:
-    trm = tr[c].mean()
-    tem = te[c].mean()
-    trmed = tr[c].median()
-    temed = te[c].median()
-    trmiss = tr[c].isna().mean()
-    temiss = te[c].isna().mean()
-    p = compute_psi(tr[c], te[c])
+    trs, tes = tr[c], te[c]
+    trm, tem = trs.mean(), tes.mean()
+    trmed, temed = trs.median(), tes.median()
+    trmiss, temiss = trs.isna().mean(), tes.isna().mean()
+    p = compute_psi_numeric(trs, tes)
+    disp = num_display.get(c, c)
     psi_rows.append((c, trm, tem, trmed, temed, trmiss, temiss, p))
-    flag = " <-- PSI>0.1" if p > 0.1 else ""
-    print(f"  {c:<18} mean {trm:>12,.1f} vs {tem:>12,.1f} | median {trmed:>12,.1f} vs {temed:>12,.1f} | "
-          f"miss {trmiss*100:5.2f}% vs {temiss*100:5.2f}% | PSI={p:.4f}{flag}")
+    flags = []
+    if p > 0.1:
+        flags.append("PSI>0.1")
+    if p > 0.25:
+        flags.append("PSI>0.25")
+    fl = "  <-- " + ", ".join(flags) if flags else ""
+    print(f"  {disp:<28} mean {fmt_num(c, trm):>12} vs {fmt_num(c, tem):>12} | "
+          f"median {fmt_num(c, trmed):>12} vs {fmt_num(c, temed):>12} | "
+          f"miss {trmiss*100:5.2f}% vs {temiss*100:5.2f}% | PSI={p:.4f}{fl}")
 
-cat_cols = ["NAME_CONTRACT_TYPE", "CODE_GENDER", "NAME_EDUCATION_TYPE",
-            "NAME_FAMILY_STATUS", "NAME_INCOME_TYPE", "NAME_HOUSING_TYPE", "OCCUPATION_TYPE"]
-print("\nCategorical: proportion difference (train - test) per level, top diffs:")
-for c in cat_cols:
+cat_psi_cols = [c for c in tr.columns if c in te.columns and tr[c].dtype == object]
+print(f"\nCategorical PSI ({len(cat_psi_cols)} kolom object dtype, tiap level + missing, "
+      f"level <1% di train -> OTHER, epsilon={EPS}):")
+cat_psi_rows = []
+for c in cat_psi_cols:
+    p, labels = compute_psi_categorical(tr[c], te[c])
+    trmiss, temiss = tr[c].isna().mean() * 100, te[c].isna().mean() * 100
+    cat_psi_rows.append((c, p, trmiss, temiss))
+cat_psi_df = pd.DataFrame(cat_psi_rows, columns=["col", "psi", "miss_train", "miss_test"]).sort_values(
+    "psi", ascending=False
+)
+for _, r in cat_psi_df.iterrows():
+    flags = []
+    if r["psi"] > 0.1:
+        flags.append("PSI>0.1")
+    if r["psi"] > 0.25:
+        flags.append("PSI>0.25")
+    fl = "  <-- " + ", ".join(flags) if flags else ""
+    print(f"  {r['col']:<32} PSI={r['psi']:.4f}  miss {r['miss_train']:5.2f}% vs {r['miss_test']:5.2f}%{fl}")
+
+print("\nCategorical: top proportion diffs (train - test) per level:")
+cat_disp_cols = ["NAME_CONTRACT_TYPE", "CODE_GENDER", "NAME_EDUCATION_TYPE",
+                 "NAME_FAMILY_STATUS", "NAME_INCOME_TYPE", "NAME_HOUSING_TYPE", "OCCUPATION_TYPE"]
+for c in cat_disp_cols:
     a = tr[c].value_counts(normalize=True, dropna=False).rename("train")
     b = te[c].value_counts(normalize=True, dropna=False).rename("test")
     comp = pd.concat([a, b], axis=1).fillna(0)
@@ -474,17 +585,31 @@ for i, (_, r) in enumerate(hb_plot.iterrows()):
     ax.text(i, r["bad_rate"] * 100 + 0.2, f"n={r['n']:,}", ha="center", fontsize=9)
 savefig(fig, "eda_bad_rate_bureau.png")
 
-# 8. PSI
+# 8. PSI (numeric, 10 quantile bins + missing bin)
 psi_df = pd.DataFrame(psi_rows, columns=["col", "tr_mean", "te_mean", "tr_med", "te_med",
                                          "tr_miss", "te_miss", "psi"]).sort_values("psi")
+psi_df["label"] = psi_df["col"].replace({"DAYS_EMPLOYED_CLEAN": "DAYS_EMPLOYED"})
 fig, ax = plt.subplots(figsize=(7, 4))
 colors = ["red" if p > 0.1 else "steelblue" for p in psi_df["psi"]]
-ax.barh(psi_df["col"], psi_df["psi"], color=colors)
+ax.barh(psi_df["label"], psi_df["psi"], color=colors)
 ax.axvline(0.1, color="red", ls="--", label="PSI=0.1")
+ax.axvline(0.25, color="darkred", ls=":", label="PSI=0.25")
 ax.set_xlabel("PSI (train vs test)")
-ax.set_title("Population Stability Index per numeric column")
+ax.set_title("Population Stability Index per kolom numerik (bin + missing)")
 ax.legend()
 savefig(fig, "eda_psi_numeric.png")
+
+# 8b. PSI categorical
+cat_psi_df_sorted = cat_psi_df.sort_values("psi")
+fig, ax = plt.subplots(figsize=(7, 6))
+colors = ["red" if p > 0.1 else "steelblue" for p in cat_psi_df_sorted["psi"]]
+ax.barh(cat_psi_df_sorted["col"], cat_psi_df_sorted["psi"], color=colors)
+ax.axvline(0.1, color="red", ls="--", label="PSI=0.1")
+ax.axvline(0.25, color="darkred", ls=":", label="PSI=0.25")
+ax.set_xlabel("PSI (train vs test)")
+ax.set_title("PSI per kolom kategorik (level + missing)")
+ax.legend()
+savefig(fig, "eda_psi_categorical.png")
 
 # 9. DAYS_EMPLOYED histogram
 fig, ax = plt.subplots(figsize=(7, 4))

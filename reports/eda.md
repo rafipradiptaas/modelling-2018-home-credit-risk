@@ -148,7 +148,14 @@ Pola lemah: pendapatan sangat tinggi → bad rate sedikit lebih rendah.
 | Accountants | 9.813 | 474 | 4,83% |
 | (missing) | 96.391 | 6.278 | 6,51% |
 
-Missing occupation (31% data) adalah grup valid, bukan sekadar kosong.
+Missing occupation (31% data) adalah grup valid, bukan sekadar kosong. Dipecah lagi berdasarkan pensiun/tidak:
+
+| missing occupation | n | n_bad | bad_rate |
+|---|---|---|---|
+| missing - Pensioner | 55.357 | 2.982 | 5,39% |
+| missing - bukan pensiunan | 41.034 | 3.296 | 8,03% |
+
+**Fakta:** dari 96.391 baris missing occupation, 55.357 (57%) adalah pensiunan (konsisten dengan §4a) dengan bad rate 5,39% yang rendah; sisanya 41.034 bukan pensiunan dengan bad rate 8,03% (mendekati rata-rata 8,07%).
 
 ### 5c. NAME_EDUCATION_TYPE
 
@@ -194,6 +201,15 @@ Monoton turun tajam. Usia muda = risiko tinggi.
 
 - EXT_SOURCE_1: 56,38% missing; EXT_SOURCE_2: 0,21% missing; EXT_SOURCE_3: 19,83% missing.
 - Ketiganya monoton dan **paling diskriminatif** di antara semua fitur. EXT_SOURCE_2 hampir tanpa missing dan sangat kuat.
+
+Statistik (3 desimal):
+
+| kolom | mean | median | min | max | desil edges (D0..D10) |
+|---|---|---|---|---|---|
+| EXT_SOURCE_1 | 0,502 | 0,506 | 0,015 | 0,963 | 0,015 · 0,213 · 0,296 · 0,369 · 0,438 · 0,506 · 0,573 · 0,640 · 0,710 · 0,787 · 0,963 |
+| EXT_SOURCE_2 | 0,514 | 0,566 | 0,000 | 0,855 | 0,000 · 0,216 · 0,340 · 0,440 · 0,512 · 0,566 · 0,608 · 0,646 · 0,682 · 0,722 · 0,855 |
+| EXT_SOURCE_3 | 0,511 | 0,535 | 0,001 | 0,896 | 0,001 · 0,228 · 0,330 · 0,408 · 0,476 · 0,535 · 0,592 · 0,643 · 0,694 · 0,749 · 0,896 |
+
 - **Dugaan:** kemungkinan skor dari biro kredit eksternal, tapi asalnya memang tidak dijelaskan.
 
 ---
@@ -222,11 +238,32 @@ Per jumlah catatan bureau:
 
 **Dugaan:** "thin file" (tanpa catatan bureau) berisiko; tetapi banyak catatan (21–50) juga berisiko — mungkin nasabah yang sudah sering/troubled.
 
+### Bad rate tanpa vs punya bureau per kelompok umur (umur = kolom sensitif, aturan #6)
+
+| umur | n tidak-punya | n_bad | bad rate tidak | n punya | n_bad | bad rate punya | selisih (pp) |
+|---|---|---|---|---|---|---|---|
+| 20–25 | 3.373 | 424 | 12,57% | 8.860 | 1.080 | 12,19% | +0,38 |
+| 25–30 | 5.679 | 746 | 13,14% | 27.274 | 2.921 | 10,71% | +2,43 |
+| 30–35 | 5.361 | 740 | 13,80% | 34.115 | 3.314 | 9,71% | +4,09 |
+| 35–40 | 5.382 | 588 | 10,93% | 37.473 | 3.255 | 8,69% | +2,24 |
+| 40–45 | 4.860 | 501 | 10,31% | 36.546 | 2.741 | 7,50% | +2,81 |
+| 45–50 | 4.872 | 413 | 8,48% | 30.321 | 2.198 | 7,25% | +1,23 |
+| 50–55 | 4.892 | 404 | 8,26% | 30.105 | 1.931 | 6,41% | +1,84 |
+| 55–60 | 4.383 | 318 | 7,26% | 28.714 | 1.515 | 5,28% | +1,98 |
+| 60–65 | 3.928 | 262 | 6,67% | 23.497 | 1.186 | 5,05% | +1,62 |
+| 65–70 | 1.290 | 61 | 4,73% | 6.586 | 227 | 3,45% | +1,28 |
+
+**Fakta:** efek "thin file" (tanpa bureau → bad rate lebih tinggi) **bertahan di hampir semua kelompok umur** (selisih +1,2 hingga +4,1 pp), kecuali kelompok termuda 20–25 yang selisihnya mendekati nol (+0,38 pp). Jadi efeknya bukan sekadar artefak usia.
+
 ---
 
 ## 7. Beda distribusi train vs test
 
-### Numerik (mean/median, PSI 10 bin dari train)
+Metode PSI: bin **didefinisikan dari train** (numerik: 10 bin kuantil; kategorik: tiap level), ditambah **1 bin "missing"**. Bin kosong diberi epsilon `1e-4`. Untuk `DAYS_EMPLOYED`, nilai 365243 diganti NaN dulu sebelum statistik/PSI; proporsi 365243 dilaporkan terpisah.
+
+**Fakta:** share `DAYS_EMPLOYED == 365243` = train **18,01%** vs test **19,03%**.
+
+### Numerik (mean/median, PSI 10 bin + missing)
 
 ![](figures/eda_psi_numeric.png)
 
@@ -234,41 +271,73 @@ Per jumlah catatan bureau:
 |---|---|---|---|---|---|---|---|
 | AMT_CREDIT | 599.026 | 516.740 | 513.531 | 450.000 | 0% | 0% | 0,0798 |
 | AMT_INCOME_TOTAL | 168.798 | 178.432 | 147.150 | 157.500 | 0% | 0% | 0,0203 |
-| AMT_ANNUITY | 27.109 | 29.426 | 24.903 | 26.199 | 0% | 0,05% | 0,0336 |
+| AMT_ANNUITY | 27.109 | 29.426 | 24.903 | 26.199 | 0% | 0,05% | 0,0347 |
 | DAYS_BIRTH | -16.037 | -16.068 | -15.750 | -15.785 | 0% | 0% | 0,0009 |
-| DAYS_EMPLOYED | 63.815 | 67.485 | -1.213 | -1.293 | 0% | 0% | 0,0050 |
-| EXT_SOURCE_1 | 0,50 | 0,50 | 0,50 | 0,50 | **56,38%** | 42,12% | 0,0053 |
-| EXT_SOURCE_2 | 0,50 | 0,50 | 0,60 | 0,60 | 0,21% | 0,02% | 0,0100 |
-| EXT_SOURCE_3 | 0,50 | 0,50 | 0,50 | 0,50 | **19,83%** | 17,78% | 0,0062 |
+| DAYS_EMPLOYED (365243→NaN) | -2.384 | -2.477 | -1.648 | -1.765 | 18,01% | 19,03% | 0,0078 |
+| EXT_SOURCE_1 | 0,502 | 0,501 | 0,506 | 0,507 | 56,38% | 42,12% | 0,0846 |
+| EXT_SOURCE_2 | 0,514 | 0,518 | 0,566 | 0,559 | 0,21% | 0,02% | 0,0151 |
+| EXT_SOURCE_3 | 0,511 | 0,500 | 0,535 | 0,519 | 19,83% | 17,78% | 0,0078 |
 
-**Tidak ada kolom numerik dengan PSI > 0,1.** Beda paling besar di missing-rate `EXT_SOURCE_1` (56% vs 42%) dan `AMT_CREDIT` (mean -14%).
+**Tidak ada kolom numerik dengan PSI > 0,1.** Perbedaan terbesar: missing-rate `EXT_SOURCE_1` (56% vs 42%) dan `AMT_CREDIT` (mean -14%).
+
+### Kategorik (PSI per kolom, tiap level + missing, level <1% di train → OTHER)
+
+![](figures/eda_psi_categorical.png)
+
+| kolom | PSI | miss train | miss test |
+|---|---|---|---|
+| NAME_CONTRACT_TYPE | **0,2111** | 0% | 0% |
+| NAME_TYPE_SUITE | 0,0250 | 0,42% | 1,87% |
+| WEEKDAY_APPR_PROCESS_START | 0,0126 | 0% | 0% |
+| NAME_FAMILY_STATUS | 0,0034 | 0% | 0% |
+| ORGANIZATION_TYPE | 0,0022 | 0% | 0% |
+| WALLSMATERIAL_MODE | 0,0020 | 50,84% | 49,02% |
+| NAME_EDUCATION_TYPE | 0,0018 | 0% | 0% |
+| OCCUPATION_TYPE | 0,0014 | 31,35% | 32,01% |
+| EMERGENCYSTATE_MODE | 0,0014 | 47,40% | 45,56% |
+| HOUSETYPE_MODE | 0,0012 | 50,18% | 48,46% |
+| NAME_INCOME_TYPE | 0,0010 | 0% | 0% |
+| CODE_GENDER | 0,0008 | 0% | 0% |
+| NAME_HOUSING_TYPE | 0,0007 | 0% | 0% |
+| FONDKAPREMONT_MODE | 0,0006 | 68,39% | 67,28% |
+| FLAG_OWN_REALTY | 0,0000 | 0% | 0% |
+| FLAG_OWN_CAR | 0,0000 | 0% | 0% |
+
+**`NAME_CONTRACT_TYPE` adalah satu-satunya kolom dengan PSI > 0,1 (0,2111), dan tidak ada yang > 0,25.** Penyebabnya: level 'Revolving loans' jauh lebih langka di test.
+
+Proporsi level utama `NAME_CONTRACT_TYPE`:
+
+| level | train | test |
+|---|---|---|
+| Cash loans | 90,48% | 99,10% |
+| Revolving loans | 9,52% | 0,90% |
 
 ### Kategorik (selisih proporsi train − test, top level)
 
 | kolom | level | train | test | diff |
 |---|---|---|---|---|
-| NAME_CONTRACT_TYPE | Cash loans | 90,48% | 99,10% | **-8,62%** |
 | NAME_CONTRACT_TYPE | Revolving loans | 9,52% | 0,90% | +8,62% |
+| NAME_CONTRACT_TYPE | Cash loans | 90,48% | 99,10% | -8,62% |
 | NAME_FAMILY_STATUS | Married | 63,88% | 66,23% | -2,35% |
 | NAME_EDUCATION_TYPE | Higher education | 24,34% | 25,68% | -1,33% |
 | NAME_INCOME_TYPE | Working | 51,63% | 50,33% | +1,30% |
 | CODE_GENDER | F | 65,83% | 67,04% | -1,21% |
 
-`NAME_CONTRACT_TYPE` adalah perbedaan paling tajam: test hampir seluruhnya *Cash loans*. Missing-rate kategorik praktis sama (kecuali OCCUPATION_TYPE 31,35% vs 32,01%).
+Missing-rate kategorik praktis sama (kecuali OCCUPATION_TYPE 31,35% vs 32,01%, dan kolom blok properti ~50–68% yang selisihnya 1–2 pp).
 
 ---
 
 ## 8. Sepuluh temuan terpenting
 
 1. **Target 8,07% default** (24.825 dari 307.511). — *Dugaan:* standar untuk kredit konsumer; perlu metrik Gini/AUC bukan akurasi. — *Fitur:* kalibrasi baseline dengan `app_`-fitur dasar (tidak perlu fitur baru).
-2. **`DAYS_EMPLOYED==365243` = pensiunan, bukan pengangguran** (55.374 baris, 99,96% Pensioner, bad rate 5,40% < rata-rata). — *Dugaan:* kode "tidak bekerja" dipakai untuk pensiunan. — *Fitur:* `app_days_employed_365243` flag + `app_income_type_pensioner`.
+2. **`DAYS_EMPLOYED==365243` = pensiunan, bukan pengangguran** (55.374 baris = 18,01% train; 19,03% di test; 99,96% Pensioner, bad rate 5,40% < rata-rata). — *Dugaan:* kode "tidak bekerja" dipakai untuk pensiunan. — *Fitur:* `app_days_employed_365243` flag + `app_income_type_pensioner`.
 3. **EXT_SOURCE_2/3/1 adalah fitur paling kuat**, monoton dari ~18–20% (D1) ke ~2,5–3% (D10); EXT_SOURCE_2 hampir tanpa missing (0,21%) sedangkan EXT_SOURCE_1 missing 56%. — *Dugaan:* skor biro kredit eksternal. — *Fitur:* `app_ext_source_*` langsung + interaksi, tapi laporkan hasil dengan dan tanpa (aturan #7).
 4. **Umur (DAYS_BIRTH) monoton kuat**: 12,29% (20–25) → 3,66% (65–70). — *Dugaan:* usia muda = riwayat kredit pendek. — *Fitur:* `app_age` (sensitif, sebut di laporan).
 5. **Pendidikan monoton**: Lower secondary 10,93% → Academic degree 1,83%. — *Fitur:* `app_education_*` ordinal.
-6. **Pekerjaan sangat diskriminatif**: Low-skill Laborers 17,15% vs Accountants 4,83%; missing occupation (31%) sendiri = 6,51%. — *Fitur:* `app_occupation_*` (termasuk missing sebagai level).
-7. **"Thin file" berisiko**: tanpa catatan bureau 10,12% vs punya 7,73%; tapi 21–50 catatan malah 11,21%. — *Dugaan:* tanpa riwayat = informasi kurang; banyak catatan = nasabah bermasalah. — *Fitur:* `bureau_cnt`, `bureau_credit_active_cnt`, `bureau_days_credit_*`.
-8. **`NAME_CONTRACT_TYPE` bergeser tajam train vs test** (Cash loans 90,5% vs 99,1%; Revolving 9,5% vs 0,9%). — *Dugaan:* sampling test beda produk. — *Perhatian:* fitur ini bisa overfit ke pola train; cek PSI/kehati-hatian.
-9. **`bureau_balance` hanya mencakup 29,99% train tapi 86,80% test** — anomali distribusi besar. — *Dugaan:* tabel dipotong di rilis publik dengan cara yang timpang terhadap train. — *Waspada:* JANGAN pakai "punya catatan bureau_balance" sebagai fitur (ini kebocoran proxy keanggotaan test).
+6. **Pekerjaan sangat diskriminatif**: Low-skill Laborers 17,15% vs Accountants 4,83%. Missing occupation (31%) = 6,51%, tapi itu campuran: **pensiunan 5,39%** vs **bukan pensiunan 8,03%**. — *Fitur:* `app_occupation_*` + flag pensiunan `app_income_type_pensioner` (missing occupation jangan diisi, tapi bedakan pensiun/tidak).
+7. **"Thin file" berisiko**: tanpa catatan bureau 10,12% vs punya 7,73%; tapi 21–50 catatan malah 11,21%. Efek ini **bertahan di hampir semua kelompok umur** (selisih +1,2 hingga +4,1 pp), kecuali 20–25 (+0,38 pp) — jadi bukan artefak usia. — *Dugaan:* tanpa riwayat = informasi kurang; banyak catatan = nasabah bermasalah. — *Fitur:* `bureau_cnt`, `bureau_credit_active_cnt`, `bureau_days_credit_*`.
+8. **`NAME_CONTRACT_TYPE` bergeser tajam train vs test**, PSI = 0,2111 (satu-satunya kolom > 0,1; tak ada yang > 0,25): Cash loans 90,5% vs 99,1%, Revolving 9,5% vs 0,9%. — *Dugaan:* sampling test beda produk. — *Perhatian:* fitur ini bisa overfit ke pola train; cek PSI/kehati-hatian.
+9. **`bureau_balance` hanya mencakup 29,99% train tapi 86,80% test** — pergeseran distribusi (distribution shift) besar. — *Dugaan:* tabel dipotong di rilis publik dengan cara yang timpang terhadap train. — *Waspada:* fitur "punya catatan bureau_balance" akan berperilaku beda antara test dan train (lihat §9), jadi jangan dipakai sebagai fitur cakupan.
 10. **Banyak kode sentinel**: `DAYS_*` = 365243 (previous_application, mis. `DAYS_FIRST_DRAWING` 56%), 'XNA'/'XAP' di banyak kolom kategori, `AMT_INCOME_TOTAL` outlier sampai 117 juta. — *Fitur:* konversi 365243 → NaN + flag `prev_*_365243`; winsorize `app_income_total`.
 
 ---
@@ -276,9 +345,12 @@ Per jumlah catatan bureau:
 ## 9. Catatan untuk tahap berikutnya
 
 **Risiko kebocoran (leakage):**
-- Anomali cakupan `bureau_balance` (train 30% vs test 87%) — jangan jadikan "keberadaan baris" sebagai fitur; bisa jadi proxy keanggotaan test.
-- `NAME_CONTRACT_TYPE` hampir memisahkan train/test (Revolving hanya di train).
 - Semua fitur berbasis target (WoE, target encoding, seleksi fitur) harus di-fit **hanya pada bagian latih tiap fold**.
+
+**Pergeseran distribusi train vs test (distribution shift):**
+- Anomali cakupan `bureau_balance` (train 29,99% vs test 86,80%) — fitur "keberadaan baris bureau_balance" akan berperilaku sangat beda di test dibanding train, jadi jangan dipakai sebagai fitur cakupan.
+- `NAME_CONTRACT_TYPE` PSI = 0,2111 (Revolving loans 9,52% train vs 0,90% test; Cash loans 90,48% vs 99,10%). Perlu diwaspadai saat dipakai sebagai fitur.
+- Missing-rate `EXT_SOURCE_1` 56,38% (train) vs 42,12% (test).
 
 **Kolom sensitif yang ada (aturan #6):**
 - `CODE_GENDER`, `DAYS_BIRTH` (umur), `NAME_FAMILY_STATUS`, dan kolom wilayah `REGION_*` (`REGION_RATING_CLIENT`, `REGION_RATING_CLIENT_W_CITY`, `REGION_POPULATION_RELATIVE`, `REG_REGION_*`, `REG_CITY_*`, `LIVE_*`).
