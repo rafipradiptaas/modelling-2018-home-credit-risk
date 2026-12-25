@@ -1,0 +1,270 @@
+# Laporan EDA — Home Credit Default Risk (Tahap 1)
+
+Semua angka di bawah adalah **fakta** hasil hitung `experiments/eda.py` (reproducible). Teks yang merupakan tafsiran ditandai **Dugaan**.
+
+---
+
+## 1. Peta tabel
+
+| Tabel | Jumlah baris | 1 baris = | Key unik | Link | % pemohon train punya ≥1 baris | % pemohon test punya ≥1 baris |
+|---|---|---|---|---|---|---|
+| application_train | 307.511 | satu aplikasi kredit | `SK_ID_CURR` (307.511 unik) | — | 100% | — |
+| application_test | 48.744 | satu aplikasi kredit | `SK_ID_CURR` (48.744 unik) | — | — | 100% |
+| bureau | 1.716.428 | satu catatan kredit lama di biro kredit | `SK_ID_BUREAU` (1.716.428 unik), `SK_ID_CURR` (305.811 unik) | `SK_ID_CURR` | 85,69% | 86,82% |
+| bureau_balance | 27.299.925 | status bulanan satu catatan bureau | `SK_ID_BUREAU` (817.395 unik) | `SK_ID_BUREAU` → bureau | 29,99% | 86,80% |
+| previous_application | 1.670.214 | satu aplikasi kredit sebelumnya | `SK_ID_PREV` (1.670.214 unik), `SK_ID_CURR` (338.857 unik) | `SK_ID_CURR` | 94,65% | 98,06% |
+| POS_CASH_balance | 10.001.358 | saldo bulanan satu kredit POS/tunai | `SK_ID_PREV` (936.325 unik), `SK_ID_CURR` (337.252 unik) | `SK_ID_PREV` → previous_application | 94,12% | 98,08% |
+| installments_payments | 13.605.401 | satu baris pembayaran cicilan | `SK_ID_PREV` (997.752 unik), `SK_ID_CURR` (339.587 unik) | `SK_ID_PREV` → previous_application | 94,84% | 98,36% |
+| credit_card_balance | 3.840.312 | saldo bulanan satu kartu kredit | `SK_ID_PREV` (104.307 unik), `SK_ID_CURR` (103.558 unik) | `SK_ID_PREV` → previous_application | 28,26% | 34,16% |
+
+Diagram join:
+
+```
+application_train/test (SK_ID_CURR)
+  |-- bureau (SK_ID_CURR, 1..n; key SK_ID_BUREAU)
+  |      `-- bureau_balance (SK_ID_BUREAU, 1..n)
+  `-- previous_application (SK_ID_CURR, 1..n; key SK_ID_PREV)
+         |-- POS_CASH_balance      (SK_ID_PREV, 1..n)
+         |-- installments_payments (SK_ID_PREV, 1..n)
+         `-- credit_card_balance   (SK_ID_PREV, 1..n)
+```
+
+**Fakta penting (lihat juga §7):** `bureau_balance` hanya mencakup 29,99% pemohon train tetapi 86,80% pemohon test. Ini anomali distribusi train/test, bukan efek kebetulan.
+
+---
+
+## 2. Proporsi target (application_train)
+
+- `TARGET = 0`: 282.686 (91,93%)
+- `TARGET = 1`: 24.825 (8,07%)
+
+Imbalanced sedang, tipikal credit scoring. `TARGET=1` = peminjam kesulitan bayar.
+
+---
+
+## 3. Missing values
+
+**application_train** (122 kolom):
+- 67 kolom punya missing, **41 kolom >50% missing**.
+- 20 kolom terbesar adalah blok properti/geografi (`*_AVG/_MODE/_MEDI`, `YEARS_BUILD_*`, `FLOORSMIN_*`, `COMMONAREA_*`, `LANDAREA_*`) di kisaran 59–70%, plus `OWN_CAR_AGE` 66%. Detail di `figures/eda_missing_application.png`.
+
+| Kolom | % missing |
+|---|---|
+| COMMONAREA_MEDI / _AVG / _MODE | 69,87% |
+| NONLIVINGAPARTMENTS_MODE / _AVG / _MEDI | 69,43% |
+| FONDKAPREMONT_MODE | 68,39% |
+| LIVINGAPARTMENTS_MODE / _AVG / _MEDI | 68,35% |
+| FLOORSMIN_AVG / _MODE / _MEDI | 67,85% |
+| YEARS_BUILD_MEDI / _MODE / _AVG | 66,50% |
+| OWN_CAR_AGE | 65,99% |
+| LANDAREA_MEDI / _MODE / _AVG | 59,38% |
+
+**Tabel riwayat (catatan singkat):**
+- `bureau`: `AMT_ANNUITY` 71,5% null, `AMT_CREDIT_SUM_LIMIT` 34,5%, `DAYS_ENDDATE_FACT` 36,9% (kredit masih aktif → belum ada enddate), `DAYS_CREDIT_ENDDATE` 6,1%.
+- `bureau_balance`: tidak ada null pada `SK_ID_BUREAU`, `MONTHS_BALANCE`, `STATUS`.
+- `previous_application`: `RATE_INTEREST_PRIMARY` 99,6% null, `AMT_ANNUITY` 22,3%, `CNT_PAYMENT` 22,3%, `AMT_GOODS_PRICE` 23,1%.
+- `installments_payments`: `AMT_PAYMENT`/`DAYS_ENTRY_PAYMENT` 0,02% null (2905 baris).
+- `credit_card_balance`: `AMT_DRAWINGS_ATM_CURRENT` 19,5%, `AMT_PAYMENT_CURRENT` 20,0%, `CNT_INSTALMENT_MATURE_CUM` 7,9% null.
+- `POS_CASH_balance`: hampir bebas null (hanya `CNT_INSTALMENT_FUTURE` 0,26%).
+
+---
+
+## 4. Nilai aneh
+
+### 4a. `DAYS_EMPLOYED == 365243`
+- Count **55.374 (18,01%)** dari train.
+- Bad rate 365243 = **5,40%** vs lainnya **8,66%**.
+- `NAME_INCOME_TYPE` mereka: **Pensioner 55.352**, Unemployed 22.
+- **Dugaan:** 365243 bukan berarti "menganggur"; di dataset ini hampir semua adalah **pensiunan** yang memang tidak punya riwayat kerja. Fitur flag + binning `NAME_INCOME_TYPE` lebih bermakna daripada mengisi 365243 jadi NaN.
+
+### 4b. Kode 365243 di kolom `DAYS_*` lain (previous_application)
+| Kolom | count 365243 | % baris |
+|---|---|---|
+| DAYS_FIRST_DRAWING | 934.444 | 55,95% |
+| DAYS_TERMINATION | 225.913 | 13,53% |
+| DAYS_LAST_DUE | 211.221 | 12,65% |
+| DAYS_LAST_DUE_1ST_VERSION | 93.864 | 5,62% |
+| DAYS_FIRST_DUE | 40.645 | 2,43% |
+
+Perlu diubah jadi NaN + flag (aturan AGENTS.md #4). `DAYS_FIRST_DRAWING` mayoritas adalah "belum pernah dicairkan".
+
+### 4c. `CODE_GENDER == 'XNA'`
+- 4 baris saja (train). Bisa dibiarkan/diisi modus. Kolom sensitif (aturan #6).
+
+### 4d. `AMT_INCOME_TOTAL` outlier
+- max **117.000.000**, p99 = 472.500, p99,9 = 900.000.
+- **250 baris** bernilai > 1 juta (sampai 117 juta). Perlu winsorize/cap sebelum dipakai.
+
+### 4e. Nilai aneh di bureau
+- `DAYS_CREDIT_ENDDATE` > 10.000 hari (≈27+ tahun di masa depan): **52.015 baris**; maksimum 31.199 hari (~85 tahun). Nilai enddate yang tidak wajar.
+- `AMT_CREDIT_SUM_DEBT` negatif: **8.418 baris**; `AMT_CREDIT_SUM_LIMIT` negatif: 351 baris.
+- `CREDIT_ACTIVE`: Closed 1.079.273, Active 630.607, Sold 6.527, **Bad debt 21**.
+
+### 4f. Kode kategori 'XNA' / 'XAP'
+- application_train: `CODE_GENDER` 'XNA' = 4; `ORGANIZATION_TYPE` 'XNA' = 55.374 (konsisten dengan 4a).
+- previous_application banyak kolom bertipe kategori yang memakai 'XNA'/'XAP' sebagai "tidak ada"/"tidak terisi" (mis. `CODE_REJECT_REASON` 'XAP' = 1.353.093, `NAME_GOODS_CATEGORY` 'XNA' = 950.809, `NAME_PRODUCT_TYPE` 'XNA' = 1.063.666). Perlu diperlakukan sebagai kategori "missing" sendiri.
+
+---
+
+## 5. Bad rate per kelompok (n, n_bad, bad_rate)
+
+### 5a. AMT_INCOME_TOTAL (desil) — `figures/eda_bad_rate_income.png`
+| bin | n | n_bad | bad_rate |
+|---|---|---|---|
+| 25.650–81.000 | 33.391 | 2.735 | 8,19% |
+| 81.000–99.000 | 30.280 | 2.490 | 8,22% |
+| 99.000–112.500 | 36.907 | 3.218 | 8,72% |
+| 112.500–135.000 | 48.849 | 4.147 | 8,49% |
+| 135.000–147.150 | 4.333 | 390 | 9,00% |
+| 147.150–162.000 | 31.120 | 2.689 | 8,64% |
+| 162.000–180.000 | 30.704 | 2.586 | 8,42% |
+| 180.000–225.000 | 44.809 | 3.498 | 7,81% |
+| 225.000–270.000 | 19.957 | 1.405 | 7,04% |
+| 270.000–117.000.000 | 27.161 | 1.667 | 6,14% |
+
+Pola lemah: pendapatan sangat tinggi → bad rate sedikit lebih rendah.
+
+### 5b. OCCUPATION_TYPE (missing jadi grup sendiri) — `figures/eda_bad_rate_occupation.png`
+| OCCUPATION_TYPE | n | n_bad | bad_rate |
+|---|---|---|---|
+| Low-skill Laborers | 2.093 | 359 | 17,15% |
+| Drivers | 18.603 | 2.107 | 11,33% |
+| Waiters/barmen staff | 1.348 | 152 | 11,28% |
+| Security staff | 6.721 | 722 | 10,74% |
+| Laborers | 55.186 | 5.838 | 10,58% |
+| Cooking staff | 5.946 | 621 | 10,44% |
+| Sales staff | 32.102 | 3.092 | 9,63% |
+| Cleaning staff | 4.653 | 447 | 9,61% |
+| Accountants | 9.813 | 474 | 4,83% |
+| (missing) | 96.391 | 6.278 | 6,51% |
+
+Missing occupation (31% data) adalah grup valid, bukan sekadar kosong.
+
+### 5c. NAME_EDUCATION_TYPE — `figures/eda_bad_rate_education.png`
+| NAME_EDUCATION_TYPE | n | n_bad | bad_rate |
+|---|---|---|---|
+| Lower secondary | 3.816 | 417 | 10,93% |
+| Secondary / secondary special | 218.391 | 19.524 | 8,94% |
+| Incomplete higher | 10.277 | 872 | 8,49% |
+| Higher education | 74.863 | 4.009 | 5,36% |
+| Academic degree | 164 | 3 | 1,83% |
+
+Monoton turun — sinyal kuat.
+
+### 5d. Umur dari DAYS_BIRTH — kolom SENSITIF (aturan #6) — `figures/eda_bad_rate_age.png`
+| umur | n | n_bad | bad_rate |
+|---|---|---|---|
+| 20–25 | 12.233 | 1.504 | 12,29% |
+| 25–30 | 32.953 | 3.667 | 11,13% |
+| 30–35 | 39.476 | 4.054 | 10,27% |
+| 35–40 | 42.855 | 3.843 | 8,97% |
+| 40–45 | 41.406 | 3.242 | 7,83% |
+| 45–50 | 35.193 | 2.611 | 7,42% |
+| 50–55 | 34.997 | 2.335 | 6,67% |
+| 55–60 | 33.097 | 1.833 | 5,54% |
+| 60–65 | 27.425 | 1.448 | 5,28% |
+| 65–70 | 7.876 | 288 | 3,66% |
+
+Monoton turun tajam. Usia muda = risiko tinggi.
+
+### 5e. EXT_SOURCE_1/2/3 (desil + missing) — asal-usul tidak dijelaskan (aturan #7) — `figures/eda_bad_rate_ext_source.png`
+
+| desil | EXT_SOURCE_1 | EXT_SOURCE_2 | EXT_SOURCE_3 |
+|---|---|---|---|
+| D1 (terendah) | 17,56% | 18,35% | 20,00% |
+| D5 | 6,69% | 7,42% | 6,18% |
+| D10 (tertinggi) | 2,57% | 2,97% | 3,23% |
+| missing | 8,52% | 7,88% | 9,31% |
+
+- EXT_SOURCE_1: 56,38% missing; EXT_SOURCE_2: 0,21% missing; EXT_SOURCE_3: 19,83% missing.
+- Ketiganya monoton dan **paling diskriminatif** di antara semua fitur. EXT_SOURCE_2 hampir tanpa missing dan sangat kuat.
+- **Dugaan:** kemungkinan skor dari biro kredit eksternal, tapi asalnya memang tidak dijelaskan.
+
+---
+
+## 6. Bad rate dengan vs tanpa catatan bureau — `figures/eda_bad_rate_bureau.png`
+
+| has bureau | n | n_bad | bad_rate |
+|---|---|---|---|
+| Tidak punya | 44.020 | 4.457 | **10,12%** |
+| Punya | 263.491 | 20.368 | 7,73% |
+
+Per jumlah catatan bureau:
+
+| bin #bureau | n | n_bad | bad_rate |
+|---|---|---|---|
+| 0 | 44.020 | 4.457 | 10,12% |
+| 1 | 36.072 | 3.098 | 8,59% |
+| 2–3 | 68.560 | 5.289 | 7,71% |
+| 4–5 | 53.958 | 3.925 | 7,27% |
+| 6–10 | 72.624 | 5.415 | 7,46% |
+| 11–20 | 29.808 | 2.365 | 7,93% |
+| 21–50 | 2.454 | 275 | 11,21% |
+| 51+ | 15 | 1 | ~6,7% |
+
+**Dugaan:** "thin file" (tanpa catatan bureau) berisiko; tetapi banyak catatan (21–50) juga berisiko — mungkin nasabah yang sudah sering/troubled.
+
+---
+
+## 7. Beda distribusi train vs test
+
+### Numerik (mean/median, PSI 10 bin dari train) — `figures/eda_psi_numeric.png`
+
+| kolom | mean train | mean test | median train | median test | miss train | miss test | PSI |
+|---|---|---|---|---|---|---|---|
+| AMT_CREDIT | 599.026 | 516.740 | 513.531 | 450.000 | 0% | 0% | 0,0798 |
+| AMT_INCOME_TOTAL | 168.798 | 178.432 | 147.150 | 157.500 | 0% | 0% | 0,0203 |
+| AMT_ANNUITY | 27.109 | 29.426 | 24.903 | 26.199 | 0% | 0,05% | 0,0336 |
+| DAYS_BIRTH | -16.037 | -16.068 | -15.750 | -15.785 | 0% | 0% | 0,0009 |
+| DAYS_EMPLOYED | 63.815 | 67.485 | -1.213 | -1.293 | 0% | 0% | 0,0050 |
+| EXT_SOURCE_1 | 0,50 | 0,50 | 0,50 | 0,50 | **56,38%** | 42,12% | 0,0053 |
+| EXT_SOURCE_2 | 0,50 | 0,50 | 0,60 | 0,60 | 0,21% | 0,02% | 0,0100 |
+| EXT_SOURCE_3 | 0,50 | 0,50 | 0,50 | 0,50 | **19,83%** | 17,78% | 0,0062 |
+
+**Tidak ada kolom numerik dengan PSI > 0,1.** Beda paling besar di missing-rate `EXT_SOURCE_1` (56% vs 42%) dan `AMT_CREDIT` (mean -14%).
+
+### Kategorik (selisih proporsi train − test, top level)
+
+| kolom | level | train | test | diff |
+|---|---|---|---|---|
+| NAME_CONTRACT_TYPE | Cash loans | 90,48% | 99,10% | **-8,62%** |
+| NAME_CONTRACT_TYPE | Revolving loans | 9,52% | 0,90% | +8,62% |
+| NAME_FAMILY_STATUS | Married | 63,88% | 66,23% | -2,35% |
+| NAME_EDUCATION_TYPE | Higher education | 24,34% | 25,68% | -1,33% |
+| NAME_INCOME_TYPE | Working | 51,63% | 50,33% | +1,30% |
+| CODE_GENDER | F | 65,83% | 67,04% | -1,21% |
+
+`NAME_CONTRACT_TYPE` adalah perbedaan paling tajam: test hampir seluruhnya *Cash loans*. Missing-rate kategorik praktis sama (kecuali OCCUPATION_TYPE 31,35% vs 32,01%).
+
+---
+
+## 8. Sepuluh temuan terpenting
+
+1. **Target 8,07% default** (24.825 dari 307.511). — *Dugaan:* standar untuk kredit konsumer; perlu metrik Gini/AUC bukan akurasi. — *Fitur:* kalibrasi baseline dengan `app_`-fitur dasar (tidak perlu fitur baru).
+2. **`DAYS_EMPLOYED==365243` = pensiunan, bukan pengangguran** (55.374 baris, 99,96% Pensioner, bad rate 5,40% < rata-rata). — *Dugaan:* kode "tidak bekerja" dipakai untuk pensiunan. — *Fitur:* `app_days_employed_365243` flag + `app_income_type_pensioner`.
+3. **EXT_SOURCE_2/3/1 adalah fitur paling kuat**, monoton dari ~18–20% (D1) ke ~2,5–3% (D10); EXT_SOURCE_2 hampir tanpa missing (0,21%) sedangkan EXT_SOURCE_1 missing 56%. — *Dugaan:* skor biro kredit eksternal. — *Fitur:* `app_ext_source_*` langsung + interaksi, tapi laporkan hasil dengan dan tanpa (aturan #7).
+4. **Umur (DAYS_BIRTH) monoton kuat**: 12,29% (20–25) → 3,66% (65–70). — *Dugaan:* usia muda = riwayat kredit pendek. — *Fitur:* `app_age` (sensitif, sebut di laporan).
+5. **Pendidikan monoton**: Lower secondary 10,93% → Academic degree 1,83%. — *Fitur:* `app_education_*` ordinal.
+6. **Pekerjaan sangat diskriminatif**: Low-skill Laborers 17,15% vs Accountants 4,83%; missing occupation (31%) sendiri = 6,51%. — *Fitur:* `app_occupation_*` (termasuk missing sebagai level).
+7. **"Thin file" berisiko**: tanpa catatan bureau 10,12% vs punya 7,73%; tapi 21–50 catatan malah 11,21%. — *Dugaan:* tanpa riwayat = informasi kurang; banyak catatan = nasabah bermasalah. — *Fitur:* `bureau_cnt`, `bureau_credit_active_cnt`, `bureau_days_credit_*`.
+8. **`NAME_CONTRACT_TYPE` bergeser tajam train vs test** (Cash loans 90,5% vs 99,1%; Revolving 9,5% vs 0,9%). — *Dugaan:* sampling test beda produk. — *Perhatian:* fitur ini bisa overfit ke pola train; cek PSI/kehati-hatian.
+9. **`bureau_balance` hanya mencakup 29,99% train tapi 86,80% test** — anomali distribusi besar. — *Dugaan:* tabel dipotong di rilis publik dengan cara yang timpang terhadap train. — *Waspada:* JANGAN pakai "punya catatan bureau_balance" sebagai fitur (ini kebocoran proxy keanggotaan test).
+10. **Banyak kode sentinel**: `DAYS_*` = 365243 (previous_application, mis. `DAYS_FIRST_DRAWING` 56%), 'XNA'/'XAP' di banyak kolom kategori, `AMT_INCOME_TOTAL` outlier sampai 117 juta. — *Fitur:* konversi 365243 → NaN + flag `prev_*_365243`; winsorize `app_income_total`.
+
+---
+
+## 9. Catatan untuk tahap berikutnya
+
+**Risiko kebocoran (leakage):**
+- Anomali cakupan `bureau_balance` (train 30% vs test 87%) — jangan jadikan "keberadaan baris" sebagai fitur; bisa jadi proxy keanggotaan test.
+- `NAME_CONTRACT_TYPE` hampir memisahkan train/test (Revolving hanya di train).
+- Semua fitur berbasis target (WoE, target encoding, seleksi fitur) harus di-fit **hanya pada bagian latih tiap fold**.
+
+**Kolom sensitif yang ada (aturan #6):**
+- `CODE_GENDER`, `DAYS_BIRTH` (umur), `NAME_FAMILY_STATUS`, dan kolom wilayah `REGION_*` (`REGION_RATING_CLIENT`, `REGION_RATING_CLIENT_W_CITY`, `REGION_POPULATION_RELATIVE`, `REG_REGION_*`, `REG_CITY_*`, `LIVE_*`).
+
+**Lain-lain:**
+- `EXT_SOURCE_1/2/3` asalnya tak dijelaskan → untuk model final laporkan hasil dengan dan tanpa kolom ini (aturan #7).
+- `SK_ID_CURR` / `SK_ID_BUREAU` / `SK_ID_PREV` tidak boleh jadi fitur.
+- Winsorize `AMT_INCOME_TOTAL` dan `DAYS_CREDIT_ENDDATE` yang tak wajar.
+- Perlakuan missing occupation sebagai kategori valid, bukan diisi.
